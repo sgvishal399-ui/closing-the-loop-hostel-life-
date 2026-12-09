@@ -13,6 +13,7 @@ import { ComplaintDetailPanel } from './components/ComplaintDetailPanel';
 import { ComplaintStatusLine } from './components/ComplaintStatusLine';
 import { Header, type NavSection } from './components/Header';
 import { ReportComplaintModal } from './components/ReportComplaintModal';
+import { fetchComplaints } from './services/complaintApi';
 import {
   COMPLAINT_CATEGORIES,
   HOSTEL_BLOCKS,
@@ -99,89 +100,107 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    let source: EventSource | null = null;
+    let channel: BroadcastChannel | null = null;
 
-    fetch('/api/complaints')
-      .then((res) => res.json())
-      .then((data: Complaint[]) => {
-        if (!cancelled && Array.isArray(data)) {
-          const sorted = sortByRecent(data);
-          setComplaints(sorted);
-          setSelectedId((prev) => prev || sorted[0]?.id || null);
-          setLoading(false);
+    fetchComplaints().then(({ items, mode }) => {
+      if (cancelled) return;
+      const sorted = sortByRecent(items);
+      setComplaints(sorted);
+      setSelectedId((prev) => prev || sorted[0]?.id || null);
+      setLoading(false);
+
+      if (mode === 'local') {
+        setSyncState('connected');
+        if (typeof BroadcastChannel !== 'undefined') {
+          channel = new BroadcastChannel('hostelloop_complaints_sync');
+          channel.onmessage = (ev) => {
+            if (cancelled) return;
+            const msg = ev.data as { type: string; complaint?: Complaint };
+            if (!msg?.complaint) return;
+            const item = msg.complaint;
+            setComplaints((prev) => {
+              const exists = prev.some((c) => c.id === item.id);
+              const next = exists
+                ? prev.map((c) => (c.id === item.id ? item : c))
+                : [item, ...prev];
+              return sortByRecent(next);
+            });
+          };
         }
-      })
-      .catch(() => {
-        if (!cancelled) setLoading(false);
+        return;
+      }
+
+      source = new EventSource('/api/events');
+
+      source.onopen = () => {
+        if (!cancelled) setSyncState('connected');
+      };
+
+      source.onerror = () => {
+        if (!cancelled) setSyncState('reconnecting');
+      };
+
+      source.addEventListener('init', (event) => {
+        if (cancelled) return;
+        try {
+          const list = JSON.parse((event as MessageEvent).data) as Complaint[];
+          const sortedList = sortByRecent(list);
+          setComplaints(sortedList);
+          setSelectedId((prev) => prev || sortedList[0]?.id || null);
+          setSyncState('connected');
+          setLoading(false);
+        } catch {
+          // Ignore parse error
+        }
       });
 
-    const source = new EventSource('/api/events');
+      source.addEventListener('complaint:created', (event) => {
+        if (cancelled) return;
+        try {
+          const created = JSON.parse((event as MessageEvent).data) as Complaint;
+          setComplaints((prev) => {
+            if (prev.some((c) => c.id === created.id)) return prev;
+            return sortByRecent([created, ...prev]);
+          });
+          setLiveToast(`New complaint logged: ${created.id} (${created.roomNumber})`);
+        } catch {
+          // Ignore parse error
+        }
+      });
 
-    source.onopen = () => {
-      if (!cancelled) setSyncState('connected');
-    };
+      source.addEventListener('complaint:updated', (event) => {
+        if (cancelled) return;
+        try {
+          const updated = JSON.parse((event as MessageEvent).data) as Complaint;
+          setComplaints((prev) => {
+            const exists = prev.some((c) => c.id === updated.id);
+            const next = exists
+              ? prev.map((c) => (c.id === updated.id ? updated : c))
+              : [updated, ...prev];
+            return sortByRecent(next);
+          });
+          setLiveToast(`${updated.id} updated · ${updated.status}`);
+        } catch {
+          // Ignore parse error
+        }
+      });
 
-    source.onerror = () => {
-      if (!cancelled) setSyncState('reconnecting');
-    };
-
-    source.addEventListener('init', (event) => {
-      if (cancelled) return;
-      try {
-        const list = JSON.parse((event as MessageEvent).data) as Complaint[];
-        const sorted = sortByRecent(list);
-        setComplaints(sorted);
-        setSelectedId((prev) => prev || sorted[0]?.id || null);
-        setSyncState('connected');
-        setLoading(false);
-      } catch {
-        // Ignore parse error
-      }
-    });
-
-    source.addEventListener('complaint:created', (event) => {
-      if (cancelled) return;
-      try {
-        const created = JSON.parse((event as MessageEvent).data) as Complaint;
-        setComplaints((prev) => {
-          if (prev.some((c) => c.id === created.id)) return prev;
-          return sortByRecent([created, ...prev]);
-        });
-        setLiveToast(`New complaint logged: ${created.id} (${created.roomNumber})`);
-      } catch {
-        // Ignore parse error
-      }
-    });
-
-    source.addEventListener('complaint:updated', (event) => {
-      if (cancelled) return;
-      try {
-        const updated = JSON.parse((event as MessageEvent).data) as Complaint;
-        setComplaints((prev) => {
-          const exists = prev.some((c) => c.id === updated.id);
-          const next = exists
-            ? prev.map((c) => (c.id === updated.id ? updated : c))
-            : [updated, ...prev];
-          return sortByRecent(next);
-        });
-        setLiveToast(`${updated.id} updated · ${updated.status}`);
-      } catch {
-        // Ignore parse error
-      }
-    });
-
-    source.addEventListener('complaint:deleted', (event) => {
-      if (cancelled) return;
-      try {
-        const payload = JSON.parse((event as MessageEvent).data) as { id: string };
-        setComplaints((prev) => prev.filter((c) => c.id !== payload.id));
-      } catch {
-        // Ignore parse error
-      }
+      source.addEventListener('complaint:deleted', (event) => {
+        if (cancelled) return;
+        try {
+          const payload = JSON.parse((event as MessageEvent).data) as { id: string };
+          setComplaints((prev) => prev.filter((c) => c.id !== payload.id));
+        } catch {
+          // Ignore parse error
+        }
+      });
     });
 
     return () => {
       cancelled = true;
-      source.close();
+      source?.close();
+      channel?.close();
     };
   }, []);
 

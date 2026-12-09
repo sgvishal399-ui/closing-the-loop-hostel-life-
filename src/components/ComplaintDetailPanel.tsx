@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useState } from 'react';
+import { patchComplaintAction, postComplaintComment } from '../services/complaintApi';
 import {
   COMPLAINT_PRIORITIES,
   TECHNICIANS,
@@ -69,20 +70,18 @@ export function ComplaintDetailPanel({
 
   const sla = formatSlaWindow(complaint.expectedResolutionBy);
 
-  const runAction = async (url: string, method: 'PATCH' | 'POST', body: unknown) => {
+  const handleAcknowledge = async () => {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+      const updated = await patchComplaintAction(complaint.id, 'acknowledge', {
+        priority: wardenPriority,
+        slaHours,
+        note: wardenNote.trim() || undefined,
+        actorName: 'Warden Meera Iyer',
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Action failed');
-      }
-      onUpdated(data as Complaint);
+      onUpdated(updated);
+      setWardenNote('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Request failed');
     } finally {
@@ -90,34 +89,42 @@ export function ComplaintDetailPanel({
     }
   };
 
-  const handleAcknowledge = async () => {
-    await runAction(`/api/complaints/${complaint.id}/acknowledge`, 'PATCH', {
-      priority: wardenPriority,
-      slaHours,
-      note: wardenNote.trim() || undefined,
-      actorName: 'Warden Meera Iyer',
-    });
-    setWardenNote('');
-  };
-
   const handleAssign = async () => {
-    await runAction(`/api/complaints/${complaint.id}/assign`, 'PATCH', {
-      technicianId: selectedTechId,
-      priority: wardenPriority,
-      slaHours,
-      note: wardenNote.trim() || undefined,
-      actorName: 'Warden Meera Iyer',
-    });
-    setWardenNote('');
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await patchComplaintAction(complaint.id, 'assign', {
+        technicianId: selectedTechId,
+        priority: wardenPriority,
+        slaHours,
+        note: wardenNote.trim() || undefined,
+        actorName: 'Warden Meera Iyer',
+      });
+      onUpdated(updated);
+      setWardenNote('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Request failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleStartProgress = async () => {
     const activeTech = TECHNICIANS.find((t) => t.id === activeTechnicianId);
-    await runAction(`/api/complaints/${complaint.id}/progress`, 'PATCH', {
-      actorName: complaint.assignedTechnician?.name || activeTech?.name || 'Maintenance Technician',
-      note: techNote.trim() || undefined,
-    });
-    setTechNote('');
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await patchComplaintAction(complaint.id, 'progress', {
+        actorName: complaint.assignedTechnician?.name || activeTech?.name || 'Maintenance Technician',
+        note: techNote.trim() || undefined,
+      });
+      onUpdated(updated);
+      setTechNote('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Request failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -137,13 +144,22 @@ export function ComplaintDetailPanel({
 
   const handleCompleteRepair = async () => {
     const activeTech = TECHNICIANS.find((t) => t.id === activeTechnicianId);
-    await runAction(`/api/complaints/${complaint.id}/complete`, 'PATCH', {
-      actorName: complaint.assignedTechnician?.name || activeTech?.name || 'Maintenance Technician',
-      resolutionNotes: resolutionNotes.trim() || undefined,
-      resolutionPhotoUrl,
-    });
-    setResolutionNotes('');
-    setResolutionPhotoUrl(undefined);
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await patchComplaintAction(complaint.id, 'complete', {
+        actorName: complaint.assignedTechnician?.name || activeTech?.name || 'Maintenance Technician',
+        resolutionNotes: resolutionNotes.trim() || undefined,
+        resolutionPhotoUrl,
+      });
+      onUpdated(updated);
+      setResolutionNotes('');
+      setResolutionPhotoUrl(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Request failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleStudentDecision = async (approved: boolean) => {
@@ -151,14 +167,23 @@ export function ComplaintDetailPanel({
       setError('Please describe what is still wrong before reopening.');
       return;
     }
-    await runAction(`/api/complaints/${complaint.id}/confirm`, 'PATCH', {
-      approved,
-      rating,
-      feedback: confirmFeedback.trim() || undefined,
-      actorName: studentProfile.name,
-    });
-    setConfirmFeedback('');
-    setReopenMode(false);
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await patchComplaintAction(complaint.id, 'confirm', {
+        approved,
+        rating,
+        feedback: confirmFeedback.trim() || undefined,
+        actorName: studentProfile.name,
+      });
+      onUpdated(updated);
+      setConfirmFeedback('');
+      setReopenMode(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Request failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handlePostComment = async (e: React.FormEvent) => {
@@ -172,12 +197,21 @@ export function ComplaintDetailPanel({
           ? activeTech?.name || 'Maintenance Technician'
           : studentProfile.name;
 
-    await runAction(`/api/complaints/${complaint.id}/comments`, 'POST', {
-      note: commentText.trim(),
-      actorName,
-      actorRole: activeRole,
-    });
-    setCommentText('');
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await postComplaintComment(complaint.id, {
+        note: commentText.trim(),
+        actorName,
+        actorRole: activeRole,
+      });
+      onUpdated(updated);
+      setCommentText('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Request failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (

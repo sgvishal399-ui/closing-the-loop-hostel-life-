@@ -1,5 +1,6 @@
 import { Upload, X } from 'lucide-react';
 import React, { useState } from 'react';
+import { createComplaint } from '../services/complaintApi';
 import {
   COMPLAINT_CATEGORIES,
   COMPLAINT_PRIORITIES,
@@ -64,30 +65,22 @@ export function ReportComplaintModal({
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/complaints', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: title.trim(),
-          description: description.trim(),
-          category,
-          priority,
-          hostelBlock,
-          roomNumber: roomNumber.trim(),
-          studentName: studentName.trim(),
-          studentId: studentProfile.studentId,
-          photoUrl,
-        }),
+      const created = await createComplaint({
+        title: title.trim(),
+        description: description.trim(),
+        category,
+        priority,
+        hostelBlock,
+        roomNumber: roomNumber.trim(),
+        studentName: studentName.trim(),
+        studentId: studentProfile.studentId,
+        photoUrl,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not submit complaint.');
-      }
 
       setTitle('');
       setDescription('');
       setPhotoUrl(undefined);
-      onCreated(data as Complaint);
+      onCreated(created);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Network error submitting complaint.');
